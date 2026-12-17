@@ -1,0 +1,191 @@
+// Antenna Rust worker: a single-binary processing service for Antenna.
+// Copyright (C) 2026 Rolnick Lab and contributors
+//
+// This program is free software: you can redistribute it and/or modify it under the
+// terms of the GNU General Public License as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version. See LICENSE.
+
+mod models;
+mod pipeline;
+mod schemas;
+mod server;
+mod worker;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{bail, Result};
+use clap::{Args, Parser, Subcommand};
+use tokio::sync::OnceCell;
+
+use pipeline::Pipeline;
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Antenna processing service: AnyBug detector + insect order filter + global moth classifier"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args, Clone)]
+struct ModelArgs {
+    /// Folder holding the ONNX files and category maps.
+    #[arg(long, env = "AMI_MODELS_DIR", default_value = "models")]
+    models_dir: PathBuf,
+    /// Where to download missing model files from (a folder URL).
+    #[arg(long, env = "AMI_MODEL_BASE_URL")]
+    model_base_url: Option<String>,
+    /// Use the GPU execution provider compiled in (build with --features cuda or coreml).
+    #[arg(long, env = "AMI_USE_GPU")]
+    gpu: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve the v1 API (/info, /process) and the local test page, with a worker
+    /// that drains the page's built-in job queue through the Antenna job API.
+    Serve {
+        #[command(flatten)]
+        models: ModelArgs,
+        #[arg(long, env = "PORT", default_value_t = 2000)]
+        port: u16,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Don't start the in-process worker; another worker can poll this server instead.
+        #[arg(long)]
+        no_local_worker: bool,
+    },
+    /// Pull tasks from an Antenna instance and post results back.
+    Worker {
+        #[command(flatten)]
+        models: ModelArgs,
+        /// e.g. https://antenna.insectai.org
+        #[arg(long, env = "ANTENNA_API_URL")]
+        api_url: String,
+        /// A processing-service API key, sent as "Api-Key <key>".
+        #[arg(long, env = "ANTENNA_API_KEY")]
+        api_key: Option<String>,
+        /// A user auth token, sent as "Token <token>".
+        #[arg(long, env = "ANTENNA_API_AUTH_TOKEN")]
+        token: Option<String>,
+        #[arg(long, env = "WORKER_BATCH_SIZE", default_value_t = 4)]
+        batch_size: usize,
+        #[arg(long, env = "WORKER_POLL_INTERVAL_SECONDS", default_value_t = 5.0)]
+        poll_interval: f64,
+    },
+    /// Run the pipeline on local image files and print the results as JSON.
+    Run {
+        #[command(flatten)]
+        models: ModelArgs,
+        images: Vec<PathBuf>,
+    },
+}
+
+async fn load(m: &ModelArgs) -> Result<Arc<Pipeline>> {
+    Ok(Arc::new(
+        Pipeline::load(&m.models_dir, m.model_base_url.as_deref(), m.gpu).await?,
+    ))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,ort=warn".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    match Cli::parse().command {
+        Command::Serve {
+            models,
+            port,
+            host,
+            no_local_worker,
+        } => {
+            let self_url = format!("http://127.0.0.1:{port}");
+            let state = server::AppState {
+                pipeline: Arc::new(OnceCell::new()),
+                queue: Arc::new(Mutex::new(Default::default())),
+                http: reqwest::Client::new(),
+                self_url: self_url.clone(),
+            };
+            let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
+            tracing::info!(
+                "Listening on http://{host}:{port} (open it in a browser to try the pipeline)"
+            );
+            let cell = state.pipeline.clone();
+            tokio::spawn(async move {
+                match load(&models).await {
+                    Ok(p) => {
+                        let _ = cell.set(p.clone());
+                        tracing::info!("Models loaded; /readyz is green");
+                        if !no_local_worker {
+                            let cfg = worker::WorkerConfig {
+                                api_url: self_url,
+                                auth_header: "Token local".into(),
+                                batch_size: 1,
+                                poll_interval: Duration::from_millis(500),
+                            };
+                            if let Err(e) = worker::run(cfg, p).await {
+                                tracing::error!("Local worker stopped: {e:#}");
+                            }
+                        }
+                    }
+                    Err(e) => tracing::error!("Failed to load models: {e:#}"),
+                }
+            });
+            axum::serve(listener, server::router(state))
+                .with_graceful_shutdown(async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await?;
+        }
+        Command::Worker {
+            models,
+            api_url,
+            api_key,
+            token,
+            batch_size,
+            poll_interval,
+        } => {
+            let auth_header = match (api_key, token) {
+                (Some(k), _) => format!("Api-Key {k}"),
+                (None, Some(t)) => format!("Token {t}"),
+                (None, None) => bail!("give --api-key or --token"),
+            };
+            let pipeline = load(&models).await?;
+            let cfg = worker::WorkerConfig {
+                api_url,
+                auth_header,
+                batch_size,
+                poll_interval: Duration::from_secs_f64(poll_interval),
+            };
+            worker::run(cfg, pipeline).await?;
+        }
+        Command::Run { models, images } => {
+            let pipeline = load(&models).await?;
+            let mut out = Vec::new();
+            for path in images {
+                let id = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let (p, path2) = (pipeline.clone(), path.clone());
+                let detections = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let img = image::open(&path2)?.to_rgb8();
+                    p.run(&id, &img)
+                })
+                .await??;
+                out.push(serde_json::json!({"image": path, "detections": detections}));
+            }
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+    }
+    Ok(())
+}
