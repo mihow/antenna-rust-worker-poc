@@ -37,12 +37,19 @@ orders. "raw results" shows the exact JSON the worker posted.
 
 ![The local test page](docs/local-page.jpg)
 
+Guides:
+
+- [Trying the pipeline with the local test page](docs/local-test-client.md)
+- [Pulling jobs from Antenna](docs/antenna-worker.md): tokens, registration, starting a
+  job, running the worker as a service
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `serve` | v1 push API (`/info`, `/livez`, `/readyz`, `/process`), the local test page and its job queue, and a worker that drains that queue. `--no-local-worker` leaves the queue for another worker. |
-| `worker --api-url URL --api-key KEY` | Pull mode against a real Antenna. Sends `Authorization: Api-Key KEY` (or `--token` for `Token ...`). |
+| `worker --api-url URL --token TOKEN` | Pull mode against a real Antenna. `--register-project-id ID` registers the pipeline with a project first. |
+| `register --api-url URL --token TOKEN --project ID` | Register the pipeline with Antenna projects, then exit. |
 | `run IMAGE...` | Run the pipeline on files and print the detections as JSON. |
 
 Common options: `--models-dir` (default `./models`), `--model-base-url` (the folder URL
