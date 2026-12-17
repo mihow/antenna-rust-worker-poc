@@ -117,7 +117,17 @@ fn environment(use_gpu: bool) -> Result<&'static ort::environment::Environment> 
 }
 
 fn load_session(path: &Path, use_gpu: bool) -> Result<Session> {
-    Session::builder(environment(use_gpu)?)?
+    let builder = Session::builder(environment(use_gpu)?)?;
+    // ort's default device policy registers CoreML on macOS even without --gpu, which
+    // made "CPU" runs on Apple silicon several times slower. Keep CPU runs on the CPU.
+    let builder = if use_gpu {
+        builder
+    } else {
+        builder
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(|e| anyhow!("{e}"))?
+    };
+    builder
         // Images come in many sizes, so the detector's input shape changes from call to
         // call. Memory patterns and the CPU arena both keep buffers sized for the largest
         // shape seen; without them resident memory was 0.9 GB lower and no slower.
