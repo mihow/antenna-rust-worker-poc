@@ -111,12 +111,18 @@ fn environment(use_gpu: bool) -> Result<&'static ort::environment::Environment> 
             );
         }
     }
+    providers.push(ort::ep::CPU::default().with_arena_allocator(false).build());
     let env = ort::init().with_execution_providers(providers).build()?;
     Ok(ENV.get_or_init(|| env))
 }
 
 fn load_session(path: &Path, use_gpu: bool) -> Result<Session> {
     Session::builder(environment(use_gpu)?)?
+        // Images come in many sizes, so the detector's input shape changes from call to
+        // call. Memory patterns and the CPU arena both keep buffers sized for the largest
+        // shape seen; without them resident memory was 0.9 GB lower and no slower.
+        .with_memory_pattern(false)
+        .map_err(|e| anyhow!("{e}"))?
         .commit_from_file(path)
         .with_context(|| format!("loading {}", path.display()))
 }

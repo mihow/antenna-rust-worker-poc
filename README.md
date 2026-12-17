@@ -75,6 +75,51 @@ that follows ADC's code (Ultralytics `.pt` predict, then timm models on tensor c
   identical. Over all detections, 296 of 314 order labels (94%) and 71 of 77 species
   labels (92%) agree; the disagreements are crops shifted by that one pixel.
 
+## Speed and memory
+
+Measured December 2026 in a 4-core cloud container, CPU only: the real ADC API
+(`uvicorn trapdata.api.api:app`, `AMI_PIPELINES=anybug_mixed_v2_global_moths_2024`) and
+this worker's `serve`, each sent the same 25 images one `/process` request at a time
+(the 5 production captures above plus ADC's 20 test images).
+
+| | ADC (PyTorch) | Rust worker (ONNX Runtime) |
+|---|---|---|
+| Time per pass of 25 images | 59-62 s | 15-20 s |
+| Median per image | 2.1-2.2 s | 0.5-0.6 s |
+| Detections per pass | 532 | 532 |
+| Resident memory after loading | 1,266 MB | 645 MB |
+| Resident memory under load | 1,472 MB, flat over 4 passes | 834 MB, flat over 10 passes (250 images) |
+
+GPU builds are not measured yet. The ONNX Runtime CPU arena is turned off on purpose:
+with it, memory sat at 1.77 GB and was no faster.
+
+## Platforms
+
+Pre-built ONNX Runtime libraries are downloaded at build time (by the `ort` crate) for:
+Linux x86_64 and aarch64 (CPU, or CUDA 13 + TensorRT with `--features cuda`), macOS on
+Apple silicon (CPU and CoreML), and Windows x86_64 and arm64 (CPU and DirectML; CUDA 13
+on x86_64). The list is `ort-sys`'s download table for ONNX Runtime 1.31. Intel Macs have no pre-built library and would need
+ONNX Runtime built from source. Only the Linux x86_64 build has been run so far; the
+workflow in `.github/workflows/build.rust-worker.yml` builds and tests Linux x86_64 and
+aarch64, macOS arm64 with CoreML, and Windows x86_64 on each change.
+
+## Where planned features fit
+
+Not built yet. The design write-up is in the research doc (sections 10 and 11); these are
+the places in this code each one touches.
+
+- **Results written to signed object-store URLs.** If a task carries an upload URL, the
+  worker PUTs the full result there and posts only `{reply_subject, url}` to Antenna.
+  That change is confined to `worker::iterate`, where each `PipelineTaskResult` is built.
+- **Returned vectors.** Export each classifier with a second output (the pooled features
+  before the last layer) in `scripts/export_onnx.py`; `Classifier::classify` already
+  holds the session output and would return the features beside the logits. Vectors are
+  large, so they belong in the uploaded object rather than inline JSON.
+- **Species lists for class masking.** The list (inline or a URL, cached by ETag) maps to
+  class indices through the category map; `Classifier::classify` sets the logits of
+  excluded classes to minus infinity before the softmax. Results should say which list
+  was applied, so masked and unmasked runs are not mixed up.
+
 Things ADC does that this worker does not do yet: reuse detections sent in a
 `/process` request, `config` parameters, registering pipelines with a project
 (`POST /projects/{id}/pipelines/`), and other pipelines.
