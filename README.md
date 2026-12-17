@@ -90,17 +90,56 @@ this worker's `serve`, each sent the same 25 images one `/process` request at a 
 | Resident memory after loading | 1,266 MB | 645 MB |
 | Resident memory under load | 1,472 MB, flat over 4 passes | 834 MB, flat over 10 passes (250 images) |
 
-GPU builds are not measured yet. The ONNX Runtime CPU arena is turned off on purpose:
-with it, memory sat at 1.77 GB and was no faster.
+The ONNX Runtime CPU arena is turned off on purpose: with it, memory sat at 1.77 GB and
+was no faster.
+
+### Across machines and backends
+
+Measured December 2026 with the same 7 trap images on each machine (550 detections per
+pass, 149 of which reach the species classifier), one `/process` request at a time, 3
+passes. "Median" and "pass" are steady-state values after the first pass.
+
+| Machine | Backend | Model load | Median per image | Pass of 7 images | Resident memory, after load → after passes |
+|---|---|---|---|---|---|
+| Intel Core i9-10850K (10 cores), 94 GB RAM, Ubuntu 24.04 | CPU | 3.1 s | 0.43-0.51 s | 9.3-11 s | 650 → 830 MB |
+| Same, NVIDIA RTX 3090 | CUDA 13 | 2.9 s | 0.11 s | 2.9 s | 500 → 1,700 MB |
+| Apple M3 Pro (11 cores), 18 GB RAM, macOS 27 | CPU | 1.7 s | 0.47 s | 10.5 s | 1,100 → 1,150-1,730 MB |
+| Same | CoreML (ML Program) | 7.2 s | 0.62-0.71 s | 7 s | 1,780 → 2,950-3,850 MB |
+
+Time by stage in the last pass (7 images): detector and classifiers took 2.9 s and 6.8 s
+on the Linux CPU, 1.0 s and 0.7 s with CUDA, 2.2 s and 7.3 s on the M3 Pro CPU, and 3.1 s
+and 3.2 s with CoreML. CoreML halves classifier time but slows the detector. With CUDA
+the GPU stayed below 20% busy, so image download and decoding limit throughput there.
+
+Agreement with the Linux CPU run, matching boxes by IoU above 0.5:
+
+| Backend | Identical boxes | Same top order label | Same top species label | Largest top-score difference (order / species) |
+|---|---|---|---|---|
+| CUDA | 99.6% | 100% | 100% | 0.0013 / 0.015 |
+| M3 Pro CPU | 99.8% | 100% | 100% | 0.000005 / 0.000013 |
+| M3 Pro CoreML | 99.8% | 100% | 100% | 0.000005 / 0.000061 |
+
+An Intel Mac (Core i7-6700K, 4 cores, 32 GB RAM, AMD Radeon RX 580, macOS 26) ran the
+worker with ONNX Runtime 1.32 built from source and gave the same 550 detections per
+pass. Its timings are left out: the machine was fully loaded by other work during the
+test (load average above 500), so they would not be fair. The CoreML provider on that
+machine is not tested yet.
+
+The CUDA run used the CUDA 13 build of ONNX Runtime 1.32 from the `onnxruntime-gpu`
+Python wheel, loaded with `--features cuda,dynamic` and `ORT_DYLIB_PATH`, with the CUDA
+13 and cuDNN 9 libraries from the `nvidia-*` wheels on `LD_LIBRARY_PATH`.
 
 ## Platforms
 
 Pre-built ONNX Runtime libraries are downloaded at build time (by the `ort` crate) for:
 Linux x86_64 and aarch64 (CPU, or CUDA 13 + TensorRT with `--features cuda`), macOS on
 Apple silicon (CPU and CoreML), and Windows x86_64 and arm64 (CPU and DirectML; CUDA 13
-on x86_64). The list is `ort-sys`'s download table for ONNX Runtime 1.31. Intel Macs have no pre-built library and would need
-ONNX Runtime built from source. Only the Linux x86_64 build has been run so far; the
-workflow in `.github/workflows/build.rust-worker.yml` builds and tests Linux x86_64 and
+on x86_64). The list is `ort-sys`'s download table for ONNX Runtime 1.31. Intel Macs have no pre-built library: build ONNX Runtime from source
+(`./build.sh --config Release --build_shared_lib --use_coreml` in an ONNX Runtime 1.32
+checkout; with CMake 4 add `--cmake_extra_defines CMAKE_POLICY_VERSION_MINIMUM=3.5`,
+about 75 minutes on 4 cores), then build this worker with `--features dynamic,coreml` and
+set `ORT_DYLIB_PATH` to the resulting `libonnxruntime.dylib`. The
+workflow in `.github/workflows/build.yml` builds and tests Linux x86_64 and
 aarch64, macOS arm64 with CoreML, and Windows x86_64 on each change.
 
 ## Where planned features fit
