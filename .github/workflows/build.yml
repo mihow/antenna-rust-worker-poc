@@ -1,0 +1,47 @@
+name: Rust worker builds
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths-ignore: ["docs/**", "**.md"]
+  push:
+    branches: ["main"]
+    paths-ignore: ["docs/**", "**.md"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, name: linux-aarch64 }
+          - { os: macos-latest, name: macos-arm64, features: coreml }
+          - { os: windows-latest, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-worker-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+      - name: Lint
+        if: matrix.name == 'linux-x86_64'
+        run: cargo fmt --check && cargo clippy --release -- -D warnings
+      - name: Test
+        run: cargo test --release ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
+      - name: Build
+        run: cargo build --release ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: antenna-worker-${{ matrix.name }}
+          path: |
+            target/release/antenna-worker
+            target/release/antenna-worker.exe
+          if-no-files-found: error
