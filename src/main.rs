@@ -45,6 +45,37 @@ struct ModelArgs {
     gpu: bool,
 }
 
+/// How to reach Antenna, and who this worker is there.
+#[derive(Args, Clone)]
+struct AntennaArgs {
+    /// Antenna's base URL, without /api/v2, e.g. https://antenna.example.org
+    #[arg(long, env = "ANTENNA_API_URL")]
+    api_url: String,
+    /// A processing-service API key, sent as "Api-Key <key>".
+    #[arg(long, env = "ANTENNA_API_KEY")]
+    api_key: Option<String>,
+    /// A user auth token, sent as "Token <token>".
+    #[arg(long, env = "ANTENNA_API_AUTH_TOKEN")]
+    token: Option<String>,
+    /// Processing service name shown in Antenna. The host name is added in brackets.
+    #[arg(
+        long,
+        env = "ANTENNA_SERVICE_NAME",
+        default_value = "Antenna Rust Worker"
+    )]
+    service_name: String,
+}
+
+impl AntennaArgs {
+    fn auth_header(&self) -> Result<String> {
+        Ok(match (&self.api_key, &self.token) {
+            (Some(k), _) => format!("Api-Key {k}"),
+            (None, Some(t)) => format!("Token {t}"),
+            (None, None) => bail!("give --api-key or --token"),
+        })
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Serve the v1 API (/info, /process) and the local test page, with a worker
@@ -64,19 +95,25 @@ enum Command {
     Worker {
         #[command(flatten)]
         models: ModelArgs,
-        /// e.g. https://antenna.insectai.org
-        #[arg(long, env = "ANTENNA_API_URL")]
-        api_url: String,
-        /// A processing-service API key, sent as "Api-Key <key>".
-        #[arg(long, env = "ANTENNA_API_KEY")]
-        api_key: Option<String>,
-        /// A user auth token, sent as "Token <token>".
-        #[arg(long, env = "ANTENNA_API_AUTH_TOKEN")]
-        token: Option<String>,
+        #[command(flatten)]
+        antenna: AntennaArgs,
+        /// Register the pipeline with this project before polling. Repeat for more projects.
+        #[arg(long = "register-project-id", value_name = "ID")]
+        register_project_ids: Vec<u64>,
         #[arg(long, env = "WORKER_BATCH_SIZE", default_value_t = 4)]
         batch_size: usize,
         #[arg(long, env = "WORKER_POLL_INTERVAL_SECONDS", default_value_t = 5.0)]
         poll_interval: f64,
+    },
+    /// Register the pipeline with Antenna projects, then exit.
+    Register {
+        #[command(flatten)]
+        models: ModelArgs,
+        #[command(flatten)]
+        antenna: AntennaArgs,
+        /// Project to register with. Repeat for more projects.
+        #[arg(long = "project", value_name = "ID", required = true)]
+        project_ids: Vec<u64>,
     },
     /// Run the pipeline on local image files and print the results as JSON.
     Run {
@@ -154,25 +191,46 @@ async fn main() -> Result<()> {
         }
         Command::Worker {
             models,
-            api_url,
-            api_key,
-            token,
+            antenna,
+            register_project_ids,
             batch_size,
             poll_interval,
         } => {
-            let auth_header = match (api_key, token) {
-                (Some(k), _) => format!("Api-Key {k}"),
-                (None, Some(t)) => format!("Token {t}"),
-                (None, None) => bail!("give --api-key or --token"),
-            };
+            let auth_header = antenna.auth_header()?;
             let pipeline = load(&models).await?;
+            if !register_project_ids.is_empty() {
+                worker::register(
+                    &antenna.api_url,
+                    &auth_header,
+                    &worker::full_service_name(&antenna.service_name),
+                    &register_project_ids,
+                    &pipeline,
+                )
+                .await?;
+            }
             let cfg = worker::WorkerConfig {
-                api_url,
+                api_url: antenna.api_url,
                 auth_header,
                 batch_size,
                 poll_interval: Duration::from_secs_f64(poll_interval),
             };
             worker::run(cfg, pipeline).await?;
+        }
+        Command::Register {
+            models,
+            antenna,
+            project_ids,
+        } => {
+            let auth_header = antenna.auth_header()?;
+            let pipeline = load(&models).await?;
+            worker::register(
+                &antenna.api_url,
+                &auth_header,
+                &worker::full_service_name(&antenna.service_name),
+                &project_ids,
+                &pipeline,
+            )
+            .await?;
         }
         Command::Run { models, images } => {
             let pipeline = load(&models).await?;

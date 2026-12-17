@@ -6,6 +6,9 @@
 //!   POST /api/v2/jobs/{id}/result/  {results: [{reply_subject, result}], client_info}
 //! The list call doubles as the worker's heartbeat. Each task's reply_subject is
 //! echoed back verbatim, or Antenna never acknowledges the task.
+//!
+//! Registration uses the same call as ADC's `ami worker register`:
+//!   POST /api/v2/projects/{id}/pipelines/  {processing_service_name, pipelines}
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -78,16 +81,64 @@ pub async fn process_image(
     })
 }
 
-pub async fn run(cfg: WorkerConfig, pipeline: Arc<Pipeline>) -> Result<()> {
+/// Build an HTTP client that sends `auth_header` on every request.
+fn authed_client(auth_header: &str) -> Result<reqwest::Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::AUTHORIZATION,
-        cfg.auth_header.parse().context("bad auth header")?,
+        auth_header.parse().context("bad auth header")?,
     );
-    let http = reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .default_headers(headers)
         .timeout(Duration::from_secs(60))
-        .build()?;
+        .build()?)
+}
+
+/// The processing service name Antenna shows, with the host name added like ADC does,
+/// so two machines running the same worker appear as two services.
+pub fn full_service_name(service_name: &str) -> String {
+    match hostname::get().ok().and_then(|h| h.into_string().ok()) {
+        Some(host) => format!("{service_name} ({host})"),
+        None => service_name.to_owned(),
+    }
+}
+
+/// Register this worker's pipeline with each Antenna project, so the project can
+/// start jobs that this worker picks up. Registering again is safe: Antenna updates
+/// the existing pipeline instead of making a second one.
+pub async fn register(
+    api_url: &str,
+    auth_header: &str,
+    service_name: &str,
+    project_ids: &[u64],
+    pipeline: &Pipeline,
+) -> Result<()> {
+    let http = authed_client(auth_header)?;
+    let api = api_url.trim_end_matches('/');
+    let body = json!({
+        "processing_service_name": service_name,
+        "pipelines": [pipeline.config()],
+    });
+    for id in project_ids {
+        let url = format!("{api}/api/v2/projects/{id}/pipelines/");
+        let resp = http.post(&url).json(&body).send().await?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            anyhow::bail!("Registering with project {id} failed ({status}): {text}");
+        }
+        let ack: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        tracing::info!(
+            "Registered {PIPELINE_SLUG} as \"{service_name}\" with project {id} (new pipelines: {}, new algorithms: {})",
+            ack["pipelines_created"],
+            ack["algorithms_created"]
+        );
+    }
+    Ok(())
+}
+
+pub async fn run(cfg: WorkerConfig, pipeline: Arc<Pipeline>) -> Result<()> {
+    let http = authed_client(&cfg.auth_header)?;
     let api = cfg.api_url.trim_end_matches('/').to_owned();
     let info = client_info(&pipeline);
     tracing::info!("Polling {api} for {PIPELINE_SLUG} jobs");
