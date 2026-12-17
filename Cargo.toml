@@ -1,6 +1,6 @@
 [package]
 name = "antenna-worker"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Single-binary Antenna processing service: AnyBug detector, insect order filter and global moth classifier on ONNX Runtime"
