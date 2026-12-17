@@ -28,6 +28,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 default = []
 cuda = ["ort/cuda"]
 coreml = ["ort/coreml"]
+# Load ONNX Runtime from a shared library named by ORT_DYLIB_PATH at run time instead
+# of linking ort's download. For platforms ort has no download for (Intel Macs) or an
+# existing install, e.g. the onnxruntime-gpu Python wheel's library for CUDA 12.
+dynamic = ["ort/load-dynamic"]
 
 [profile.release]
 lto = "thin"
