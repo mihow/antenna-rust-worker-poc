@@ -103,8 +103,14 @@ fn environment(use_gpu: bool) -> Result<&'static ort::environment::Environment> 
     if use_gpu {
         #[cfg(feature = "cuda")]
         providers.push(ort::ep::CUDA::default().build());
+        // The default NeuralNetwork format fails on the detector's variable input size
+        // ("Error in building plan"); the ML Program format runs all three models.
         #[cfg(feature = "coreml")]
-        providers.push(ort::ep::CoreML::default().build());
+        providers.push(
+            ort::ep::CoreML::default()
+                .with_model_format(ort::ep::coreml::ModelFormat::MLProgram)
+                .build(),
+        );
         if providers.is_empty() {
             tracing::warn!(
                 "--gpu given, but this build has no GPU execution provider; running on CPU"
