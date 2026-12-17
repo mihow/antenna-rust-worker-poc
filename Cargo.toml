@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
-base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 hostname = "0.4"

@@ -15,11 +15,18 @@ No Python or PyTorch is needed at run time.
 
 ## Try it locally
 
+Download the binary for your platform from the
+[latest release](https://github.com/mihow/antenna-rust-worker-poc/releases/latest), then:
+
 ```bash
-cargo build --release
-./target/release/antenna-worker serve --models-dir ./models
+./antenna-worker serve
 # open http://127.0.0.1:2000 and drop in some trap images
 ```
+
+The first run downloads the models (about 485 MB) into `./models` from the AMI model store
+and checks each file against its pinned SHA-256. Later runs start from the local copies.
+To build from source instead, run `cargo build --release` and use
+`./target/release/antenna-worker`.
 
 The page uploads the images into a small in-memory job queue that answers the same job
 API Antenna does (`GET /api/v2/jobs/`, `POST /api/v2/jobs/{id}/tasks/`,
@@ -38,8 +45,9 @@ orders. "raw results" shows the exact JSON the worker posted.
 | `worker --api-url URL --api-key KEY` | Pull mode against a real Antenna. Sends `Authorization: Api-Key KEY` (or `--token` for `Token ...`). |
 | `run IMAGE...` | Run the pipeline on files and print the detections as JSON. |
 
-Common options: `--models-dir` (default `./models`), `--model-base-url` (download missing
-files from that folder URL), `--gpu` (use the CUDA or CoreML provider compiled in with
+Common options: `--models-dir` (default `./models`), `--model-base-url` (the folder URL
+missing model files are downloaded from; defaults to the AMI model store, and an empty
+value, `--model-base-url ""`, turns downloading off), `--gpu` (use the CUDA or CoreML provider compiled in with
 `--features cuda` or `--features coreml`).
 
 `client_info` on every task and result call carries the hostname, version, platform and
@@ -57,9 +65,18 @@ The worker reads five files from `--models-dir`:
 | `global_moths_2024.onnx` | exported from `moths/classification/global_resnet50_20240828_b06d3b3a.pth` |
 | `global_category_map_with_names_20240828.json` | ADC model store, unchanged |
 
-The ONNX files are not hosted yet. Make them once with `scripts/export_onnx.py` (it
-prints the SHA-256 of each file; `src/models.rs` pins the digests of the published
-export, and a different file loads with a warning).
+All five files are published in the AMI model store, at
+`https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/`
+(with a `SHA256SUMS` file). `src/models.rs` pins the SHA-256 of each file. A downloaded
+file that does not match is deleted and the worker stops with an error. A file that you
+put in the models folder yourself and that does not match is loaded with a warning, so
+you can test a fresh export made with `scripts/export_onnx.py`. The digests are reported
+in `/info` and `client_info` either way.
+
+The AnyBug detector weights are by Digital Naturalism Laboratories and are licensed
+AGPL-3.0 (model card: https://doi.org/10.5281/zenodo.23929656). The insect order and
+global moth classifiers are AMI / Mila models, re-exported to ONNX from the checkpoints
+ADC uses.
 
 ## Parity with ADC
 

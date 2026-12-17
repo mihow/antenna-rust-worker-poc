@@ -36,9 +36,10 @@ struct ModelArgs {
     /// Folder holding the ONNX files and category maps.
     #[arg(long, env = "AMI_MODELS_DIR", default_value = "models")]
     models_dir: PathBuf,
-    /// Where to download missing model files from (a folder URL).
-    #[arg(long, env = "AMI_MODEL_BASE_URL")]
-    model_base_url: Option<String>,
+    /// Folder URL to download missing model files from. Defaults to the public AMI
+    /// model store. Pass an empty value (--model-base-url "") to never download.
+    #[arg(long, env = "AMI_MODEL_BASE_URL", default_value = models::DEFAULT_MODEL_BASE_URL)]
+    model_base_url: String,
     /// Use the GPU execution provider compiled in (build with --features cuda or coreml).
     #[arg(long, env = "AMI_USE_GPU")]
     gpu: bool,
@@ -87,7 +88,12 @@ enum Command {
 
 async fn load(m: &ModelArgs) -> Result<Arc<Pipeline>> {
     Ok(Arc::new(
-        Pipeline::load(&m.models_dir, m.model_base_url.as_deref(), m.gpu).await?,
+        Pipeline::load(
+            &m.models_dir,
+            Some(m.model_base_url.as_str()).filter(|u| !u.is_empty()),
+            m.gpu,
+        )
+        .await?,
     ))
 }
 
