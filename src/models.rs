@@ -16,37 +16,29 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use sha2::{Digest, Sha256};
 
-/// The public folder in the AMI model store that holds every file below. The worker
-/// downloads missing files from here unless `--model-base-url` names another folder.
-pub const DEFAULT_MODEL_BASE_URL: &str =
-    "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx";
+use crate::catalog::ModelFile;
 
-/// A file the worker needs, with the SHA-256 it was published with.
-pub struct ModelFile {
-    pub file_name: &'static str,
-    pub sha256: &'static str,
+/// Where missing model files are downloaded from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Downloads {
+    /// The URLs in the model catalog.
+    Catalog,
+    /// One folder URL that holds every file under the catalog's file names.
+    Folder(String),
+    /// Nowhere: a missing file is an error.
+    Off,
 }
 
-pub const ANYBUG_ONNX: ModelFile = ModelFile {
-    file_name: "anybug_mixed_v2.onnx",
-    sha256: "06ae3852f0cd1002036127ad184ea8ed6fdf2d0442c5d5b719aeb409879e512e",
-};
-pub const ORDER_ONNX: ModelFile = ModelFile {
-    file_name: "insect_orders_2025.onnx",
-    sha256: "007d238811b40a0f9f0269834bcd1e80b62178fde1a8b34e72fcc6d36301cad3",
-};
-pub const ORDER_LABELS: ModelFile = ModelFile {
-    file_name: "insect_order_category_map.json",
-    sha256: "c41eccd938ba9ff3d49eef3935433ac5ee34de19dc8d77760602ef0811b5e1b3",
-};
-pub const GLOBAL_ONNX: ModelFile = ModelFile {
-    file_name: "global_moths_2024.onnx",
-    sha256: "e120b4c637250359a4c63ad5bc8b4e58214a3b141d7fdf0d9d9ac09267fa64d6",
-};
-pub const GLOBAL_LABELS: ModelFile = ModelFile {
-    file_name: "global_category_map_with_names_20240828.json",
-    sha256: "ef2c0af0bba0718ef1fd64052515b167ee2b7b269121fe1db8a6f3edd0c2fad3",
-};
+impl Downloads {
+    /// Read `--model-base-url`: not given, a folder URL, or empty.
+    pub fn from_base_url(base_url: Option<&str>) -> Self {
+        match base_url {
+            None => Self::Catalog,
+            Some("") => Self::Off,
+            Some(url) => Self::Folder(url.to_owned()),
+        }
+    }
+}
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
@@ -55,29 +47,32 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// Return the local path of `file`, downloading it from `base_url` when it is missing.
+/// Return the local path of `file`, downloading it when it is missing.
 ///
-/// A downloaded file must match the published SHA-256, or it is deleted and loading
+/// A downloaded file must match the SHA-256 in the catalog, or it is deleted and loading
 /// fails, so a broken or tampered download never runs. A file already in the models
 /// folder that differs is still loaded, with a warning, so a maintainer can test a
 /// fresh export. The digest is reported in /info and client_info either way, so
 /// results can be traced to exact weights.
 pub async fn ensure_file(
     models_dir: &Path,
-    base_url: Option<&str>,
+    downloads: &Downloads,
     file: &ModelFile,
 ) -> Result<(PathBuf, String)> {
-    let path = models_dir.join(file.file_name);
+    let path = models_dir.join(&file.file_name);
     if !path.exists() {
-        let Some(base) = base_url else {
-            bail!(
+        let url = match downloads {
+            Downloads::Catalog => file.url.clone(),
+            Downloads::Folder(base) => {
+                format!("{}/{}", base.trim_end_matches('/'), file.file_name)
+            }
+            Downloads::Off => bail!(
                 "{} is missing from {} and downloading is turned off (--model-base-url is empty). \
-                 Put the file there, or remove the empty --model-base-url to download it from the model store.",
+                 Put the file there, or remove the empty --model-base-url to download it.",
                 file.file_name,
                 models_dir.display()
-            );
+            ),
         };
-        let url = format!("{}/{}", base.trim_end_matches('/'), file.file_name);
         std::fs::create_dir_all(models_dir)?;
         let tmp = path.with_extension("part");
         let digest = match download(&url, &tmp).await {
@@ -87,7 +82,7 @@ pub async fn ensure_file(
                 return Err(e.context(format!("Could not download {url}")));
             }
         };
-        if !file.sha256.is_empty() && digest != file.sha256 {
+        if digest != file.sha256 {
             std::fs::remove_file(&tmp)?;
             bail!(
                 "Downloaded {url} has SHA-256 {digest}, expected {}. The file was deleted.",
@@ -98,11 +93,13 @@ pub async fn ensure_file(
         return Ok((path, digest));
     }
     let digest = sha256_file(&path)?;
-    if !file.sha256.is_empty() && digest != file.sha256 {
+    if digest != file.sha256 {
         tracing::warn!(
-            "{} has SHA-256 {digest}, expected {}. Results will not count as coming from the published model.",
+            "{} has SHA-256 {digest}, but the model catalog lists {}. Results will not count as coming from \
+             the published model. To get the published file, delete {} and start again.",
             file.file_name,
-            file.sha256
+            file.sha256,
+            path.display()
         );
     }
     Ok((path, digest))
@@ -241,11 +238,11 @@ const STRIDE: u32 = 32;
 const MAX_NMS: usize = 30_000;
 
 impl YoloObbDetector {
-    pub fn load(path: &Path, use_gpu: bool) -> Result<Self> {
+    pub fn load(path: &Path, imgsz: u32, use_gpu: bool) -> Result<Self> {
         Ok(Self {
             session: Mutex::new(load_session(path, use_gpu)?),
+            imgsz,
             // The values of AnyBugObjectDetector_YOLO26s_Mixed_v2 in ADC.
-            imgsz: 1600,
             conf_threshold: 0.25,
             iou_threshold: 0.7,
             max_det: 500,
@@ -650,10 +647,10 @@ mod tests {
         assert_eq!(fast_nms_probiou(&[b, b2, far], 0.7), vec![0, 2]);
     }
 
-    /// A download is kept only when its SHA-256 matches the pinned digest; a mismatch
+    /// A download is kept only when its SHA-256 matches the catalog's digest; a mismatch
     /// fails loading and leaves nothing behind in the models folder.
     #[tokio::test]
-    async fn downloads_are_verified_against_the_pinned_digest() {
+    async fn downloads_are_verified_against_the_catalog_digest() {
         let app = axum::Router::new().route("/m.json", axum::routing::get(|| async { "{}" }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -661,24 +658,34 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("antenna-worker-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
-        const BAD: ModelFile = ModelFile {
-            file_name: "m.json",
-            sha256: "00",
+        let file = |sha256: &str| ModelFile {
+            file_name: "m.json".into(),
+            url: format!("{base}/m.json"),
+            sha256: sha256.into(),
         };
-        let err = ensure_file(&dir, Some(&base), &BAD).await.unwrap_err();
+        let bad = file("00");
+        let err = ensure_file(&dir, &Downloads::Catalog, &bad)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("expected 00"), "{err}");
         assert!(!dir.join("m.json").exists() && !dir.join("m.part").exists());
 
         // SHA-256 of "{}".
-        const GOOD: ModelFile = ModelFile {
-            file_name: "m.json",
-            sha256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        let good = file("44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
+        let (path, _) = ensure_file(&dir, &Downloads::Catalog, &good).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+
+        // A folder URL replaces the catalog's address, not its digest.
+        std::fs::remove_file(&path).unwrap();
+        let moved = ModelFile {
+            url: "http://127.0.0.1:1/m.json".into(),
+            ..good.clone()
         };
-        let (path, _) = ensure_file(&dir, Some(&base), &GOOD).await.unwrap();
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
+        let folder = Downloads::Folder(format!("{base}/"));
+        ensure_file(&dir, &folder, &moved).await.unwrap();
 
         // With downloading turned off, a missing file is an error that says how to fix it.
-        let err = ensure_file(&dir.join("empty"), None, &GOOD)
+        let err = ensure_file(&dir.join("empty"), &Downloads::Off, &good)
             .await
             .unwrap_err();
         assert!(

@@ -23,8 +23,8 @@ Download the binary for your platform from the
 # open http://127.0.0.1:2000 and drop in some trap images
 ```
 
-The first run downloads the models (about 485 MB) into `./models` from the AMI model store
-and checks each file against its pinned SHA-256. Later runs start from the local copies.
+The first run downloads the models (about 485 MB) into `./models` and checks each file
+against the SHA-256 in the [model catalog](#model-catalog). Later runs start from the local copies.
 To build from source instead, run `cargo build --release` and use
 `./target/release/antenna-worker`.
 
@@ -50,15 +50,47 @@ Guides:
 | `serve` | v1 push API (`/info`, `/livez`, `/readyz`, `/process`), the local test page and its job queue, and a worker that drains that queue. `--no-local-worker` leaves the queue for another worker. |
 | `worker --api-url URL --token TOKEN` | Pull mode against a real Antenna. `--register-project-id ID` registers the pipeline with a project first. |
 | `register --api-url URL --token TOKEN --project ID` | Register the pipeline with Antenna projects, then exit. |
+| `models` | List the models in the catalog and whether this app can run each one. |
 | `run IMAGE...` | Run the pipeline on files and print the detections as JSON. |
 
-Common options: `--models-dir` (default `./models`), `--model-base-url` (the folder URL
-missing model files are downloaded from; defaults to the AMI model store, and an empty
-value, `--model-base-url ""`, turns downloading off), `--gpu` (use the CUDA or CoreML provider compiled in with
+Common options: `--models-dir` (default `./models`), `--catalog` (a URL or JSON file to use
+as the [model catalog](#model-catalog)), `--model-base-url` (one folder URL to download
+missing model files from, instead of the addresses in the catalog; an empty value,
+`--model-base-url ""`, turns downloading off), `--gpu` (use the CUDA or CoreML provider compiled in with
 `--features cuda` or `--features coreml`).
 
 `client_info` on every task and result call carries the hostname, version, platform and
 the SHA-256 of each loaded ONNX file, so Antenna can tell which weights made a result.
+
+## Model catalog
+
+The app takes its models from the leps.ai model catalog, the same `model-catalog.json` the
+Lepsnap phone apps use. Each entry lists its builds by platform. This app uses the
+`desktop` build and runs the `onnx` runtime; it takes the download address, SHA-256 and
+input size from the entry. The pipeline uses three entries: `anybug-mixed-v2`,
+`insect-orders-2025` and `global-moths-resnet50`.
+
+The catalog comes from the first of these that has all three:
+
+1. `--catalog` (or `LEPS_MODEL_CATALOG`), a URL or a file. If it cannot be used, the
+   program stops.
+2. `https://api.leps.ai/v1/models`. **Not live yet**, so today every run logs "Not using
+   the model catalog at ..." and goes on to the next step.
+3. The copy saved as `model-catalog.json` in the models folder the last time leps.ai
+   answered, so the app also works offline.
+4. The copy built into the binary, `assets/model-catalog.json`.
+
+A catalog with a lower `catalogVersion` than the built-in copy is not used, unless you
+name it with `--catalog`. To refresh the built-in copy from the shared file:
+
+```bash
+jq '.assets |= map(select(.platforms.desktop))' path/to/shared/model-catalog.json > assets/model-catalog.json
+```
+
+A new catalog can point these entries at new weights. Antenna still sees the same
+algorithm keys, so check the SHA-256 in `client_info` to know which weights made a result.
+The app does not run classifiers that need padded crops or that output a softmax; it
+refuses such an entry instead of giving wrong names.
 
 ## Models
 
@@ -74,7 +106,7 @@ The worker reads five files from `--models-dir`:
 
 All five files are published in the AMI model store, at
 `https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/`
-(with a `SHA256SUMS` file). `src/models.rs` pins the SHA-256 of each file. A downloaded
+(with a `SHA256SUMS` file). The catalog gives the SHA-256 of each file. A downloaded
 file that does not match is deleted and the worker stops with an error. A file that you
 put in the models folder yourself and that does not match is loaded with a warning, so
 you can test a fresh export made with `scripts/export_onnx.py`. The digests are reported
