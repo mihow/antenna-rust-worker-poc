@@ -12,7 +12,8 @@ use anyhow::Result;
 use image::RgbImage;
 use serde_json::json;
 
-use crate::models::{self, Classifier, Prediction, YoloObbDetector};
+use crate::catalog::PipelineModels;
+use crate::models::{self, Classifier, Downloads, Prediction, YoloObbDetector};
 use crate::schemas::*;
 
 pub const PIPELINE_SLUG: &str = "anybug_mixed_v2_global_moths_2024";
@@ -57,30 +58,36 @@ fn now() -> chrono::NaiveDateTime {
 }
 
 impl Pipeline {
-    pub async fn load(models_dir: &Path, base_url: Option<&str>, use_gpu: bool) -> Result<Self> {
-        let (det_path, det_sha) =
-            models::ensure_file(models_dir, base_url, &models::ANYBUG_ONNX).await?;
-        let (ord_path, ord_sha) =
-            models::ensure_file(models_dir, base_url, &models::ORDER_ONNX).await?;
-        let (ord_labels, _) =
-            models::ensure_file(models_dir, base_url, &models::ORDER_LABELS).await?;
-        let (sp_path, sp_sha) =
-            models::ensure_file(models_dir, base_url, &models::GLOBAL_ONNX).await?;
-        let (sp_labels, _) =
-            models::ensure_file(models_dir, base_url, &models::GLOBAL_LABELS).await?;
+    pub async fn load(
+        specs: &PipelineModels,
+        models_dir: &Path,
+        downloads: &Downloads,
+        use_gpu: bool,
+    ) -> Result<Self> {
+        let get = |file| models::ensure_file(models_dir, downloads, file);
+        let (det_path, det_sha) = get(&specs.detector.file).await?;
+        let (ord_path, ord_sha) = get(&specs.order.file).await?;
+        let (ord_labels, _) = get(specs.order.labels_file()?).await?;
+        let (sp_path, sp_sha) = get(&specs.species.file).await?;
+        let (sp_labels, _) = get(specs.species.labels_file()?).await?;
+        let (det_size, ord_size, sp_size) = (
+            specs.detector.input_size,
+            specs.order.input_size,
+            specs.species.input_size,
+        );
         tokio::task::spawn_blocking(move || {
             Ok(Self {
-                detector: YoloObbDetector::load(&det_path, use_gpu)?,
+                detector: YoloObbDetector::load(&det_path, det_size, use_gpu)?,
                 order: Classifier::load(
                     &ord_path,
                     models::load_labels(&ord_labels)?,
-                    128,
+                    ord_size,
                     use_gpu,
                 )?,
                 species: Classifier::load(
                     &sp_path,
                     models::load_labels(&sp_labels)?,
-                    128,
+                    sp_size,
                     use_gpu,
                 )?,
                 digests: ModelDigests {

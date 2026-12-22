@@ -110,7 +110,8 @@ Press Ctrl+C to stop.
 | `--batch-size` | `WORKER_BATCH_SIZE` | 4 | Images reserved per request. |
 | `--poll-interval` | `WORKER_POLL_INTERVAL_SECONDS` | 5 | Seconds to wait when no work was found. |
 | `--models-dir` | `AMI_MODELS_DIR` | `./models` | Where the model files are. |
-| `--model-base-url` | `AMI_MODEL_BASE_URL` | AMI model store | Where missing models are downloaded from. Empty turns downloading off. |
+| `--catalog` | `LEPS_MODEL_CATALOG` | leps.ai, then the built-in copy | Model catalog to use, a URL or a JSON file. See [Model catalog](../README.md#model-catalog). |
+| `--model-base-url` | `AMI_MODEL_BASE_URL` | the addresses in the catalog | One folder URL to download missing models from. Empty turns downloading off. |
 | `--gpu` | `AMI_USE_GPU` | off | Use CUDA (Linux CUDA build) or CoreML (macOS). |
 
 ### Task leases

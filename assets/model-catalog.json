@@ -1,0 +1,110 @@
+{
+  "catalogVersion": 12,
+  "assets": [
+    {
+      "type": "classifier",
+      "assetID": "global-moths-resnet50",
+      "displayName": "Global Moths (ResNet50, 29176 species)",
+      "version": 1,
+      "sizeBytes": 298747653,
+      "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/mobile/global-moths-resnet50.zip",
+      "checksum": "sha256:cb289060547930b57f63edaf9c00d9b0e2ea17578ff263f98b593f7c1d11b03a",
+      "requires": null,
+      "platforms": {
+        "ios": {
+          "runtime": "coreml"
+        },
+        "desktop": {
+          "runtime": "onnx",
+          "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/global_moths_2024.onnx",
+          "sizeBytes": 333076755,
+          "checksum": "sha256:e120b4c637250359a4c63ad5bc8b4e58214a3b141d7fdf0d9d9ac09267fa64d6",
+          "categoryMap": {
+            "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/global_category_map_with_names_20240828.json",
+            "sizeBytes": 914948,
+            "checksum": "sha256:ef2c0af0bba0718ef1fd64052515b167ee2b7b269121fe1db8a6f3edd0c2fad3"
+          }
+        }
+      },
+      "metadata": {
+        "modelID": "global-moths-resnet50",
+        "displayName": "Global Moths (ResNet50, 29176 species)",
+        "author": "AMI",
+        "affiliation": "Mila – Quebec AI Institute",
+        "scope": "Lepidoptera (Excluding butterflies)",
+        "created": "Late 2024",
+        "subject": "Moths",
+        "region": "Global",
+        "speciesCount": 29176,
+        "version": 1,
+        "inferenceMode": "onDevice",
+        "supportsGeoPrior": false,
+        "inputSize": 128,
+        "categoryMapFile": "global-moths-resnet50-category-map",
+        "modelFile": "global-moths-resnet50"
+      }
+    },
+    {
+      "type": "classifier",
+      "assetID": "insect-orders-2025",
+      "displayName": "Insect Orders (ConvNeXt-T, 16 orders)",
+      "version": 1,
+      "sizeBytes": 0,
+      "downloadURL": "",
+      "checksum": null,
+      "requires": null,
+      "platforms": {
+        "desktop": {
+          "runtime": "onnx",
+          "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/insect_orders_2025.onnx",
+          "sizeBytes": 111407545,
+          "checksum": "sha256:007d238811b40a0f9f0269834bcd1e80b62178fde1a8b34e72fcc6d36301cad3",
+          "categoryMap": {
+            "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/insect_order_category_map.json",
+            "sizeBytes": 305,
+            "checksum": "sha256:c41eccd938ba9ff3d49eef3935433ac5ee34de19dc8d77760602ef0811b5e1b3"
+          }
+        }
+      },
+      "metadata": {
+        "modelID": "insect-orders-2025",
+        "displayName": "Insect Orders (ConvNeXt-T, 16 orders)",
+        "author": "AMI",
+        "affiliation": "Mila – Quebec AI Institute",
+        "scope": "Insect orders",
+        "created": "January 2025",
+        "subject": "Insects",
+        "region": "Global",
+        "version": 1,
+        "role": "order",
+        "inferenceMode": "onDevice",
+        "supportsGeoPrior": false,
+        "inputSize": 128
+      }
+    },
+    {
+      "type": "localizer",
+      "assetID": "anybug-mixed-v2",
+      "displayName": "AnyBug Mixed v2",
+      "version": 1,
+      "sizeBytes": 0,
+      "downloadURL": "",
+      "checksum": null,
+      "requires": null,
+      "platforms": {
+        "desktop": {
+          "runtime": "onnx",
+          "downloadURL": "https://object-arbutus.alliancecan.ca/swift/v1/AUTH_3c987b8fc90743469d42899b1fdb48eb/ami-models/onnx/anybug_mixed_v2.onnx",
+          "sizeBytes": 39406342,
+          "checksum": "sha256:06ae3852f0cd1002036127ad184ea8ed6fdf2d0442c5d5b719aeb409879e512e"
+        }
+      },
+      "metadata": {
+        "localizerID": "anybug-mixed-v2",
+        "displayName": "AnyBug Mixed v2",
+        "description": "YOLO26s oriented-box detector, one class, trained at 1600 px on light-trap sheets, sticky cards, trays and close-up nature photos by Digital Naturalism Laboratories and collaborators. Weights are AGPL-3.0. https://doi.org/10.5281/zenodo.23929656",
+        "inputSize": 1600
+      }
+    }
+  ]
+}

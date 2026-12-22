@@ -5,6 +5,7 @@
 // terms of the GNU General Public License as published by the Free Software Foundation,
 // either version 3 of the License, or (at your option) any later version. See LICENSE.
 
+mod catalog;
 mod models;
 mod pipeline;
 mod schemas;
@@ -19,6 +20,8 @@ use anyhow::{bail, Result};
 use clap::{Args, Parser, Subcommand};
 use tokio::sync::OnceCell;
 
+use catalog::Catalog;
+use models::Downloads;
 use pipeline::Pipeline;
 
 #[derive(Parser)]
@@ -36,13 +39,29 @@ struct ModelArgs {
     /// Folder holding the ONNX files and category maps.
     #[arg(long, env = "AMI_MODELS_DIR", default_value = "models")]
     models_dir: PathBuf,
-    /// Folder URL to download missing model files from. Defaults to the public AMI
-    /// model store. Pass an empty value (--model-base-url "") to never download.
-    #[arg(long, env = "AMI_MODEL_BASE_URL", default_value = models::DEFAULT_MODEL_BASE_URL)]
-    model_base_url: String,
+    /// Model catalog to use: a URL or a JSON file. Defaults to the leps.ai catalog the
+    /// Lepsnap apps use, then the copy from the last run, then the built-in copy.
+    #[arg(long, env = "LEPS_MODEL_CATALOG")]
+    catalog: Option<String>,
+    /// Folder URL to download missing model files from, instead of the addresses in the
+    /// catalog. Pass an empty value (--model-base-url "") to never download, which also
+    /// skips asking leps.ai for the catalog.
+    #[arg(long, env = "AMI_MODEL_BASE_URL")]
+    model_base_url: Option<String>,
     /// Use the GPU execution provider compiled in (build with --features cuda or coreml).
     #[arg(long, env = "AMI_USE_GPU")]
     gpu: bool,
+}
+
+impl ModelArgs {
+    fn downloads(&self) -> Downloads {
+        Downloads::from_base_url(self.model_base_url.as_deref())
+    }
+
+    async fn load_catalog(&self) -> Result<Catalog> {
+        let offline = self.downloads() == Downloads::Off;
+        Catalog::load(self.catalog.as_deref(), &self.models_dir, offline).await
+    }
 }
 
 /// How to reach Antenna, and who this worker is there.
@@ -115,6 +134,11 @@ enum Command {
         #[arg(long = "project", value_name = "ID", required = true)]
         project_ids: Vec<u64>,
     },
+    /// List the models in the catalog and whether this app can run them.
+    Models {
+        #[command(flatten)]
+        models: ModelArgs,
+    },
     /// Run the pipeline on local image files and print the results as JSON.
     Run {
         #[command(flatten)]
@@ -124,13 +148,9 @@ enum Command {
 }
 
 async fn load(m: &ModelArgs) -> Result<Arc<Pipeline>> {
+    let specs = m.load_catalog().await?.pipeline_models()?;
     Ok(Arc::new(
-        Pipeline::load(
-            &m.models_dir,
-            Some(m.model_base_url.as_str()).filter(|u| !u.is_empty()),
-            m.gpu,
-        )
-        .await?,
+        Pipeline::load(&specs, &m.models_dir, &m.downloads(), m.gpu).await?,
     ))
 }
 
@@ -139,7 +159,9 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,ort=warn".into()),
+                // The TLS verifier logs its own error for each refused connection; the
+                // caller already reports it, and a failed catalog request is not an error.
+                .unwrap_or_else(|_| "info,ort=warn,rustls_platform_verifier=off".into()),
         )
         .with_writer(std::io::stderr)
         .init();
@@ -231,6 +253,17 @@ async fn main() -> Result<()> {
                 &pipeline,
             )
             .await?;
+        }
+        Command::Models { models } => {
+            for asset in models.load_catalog().await?.assets {
+                println!(
+                    "{:<12} {:<40} {:<26} {}",
+                    asset.kind,
+                    asset.id,
+                    asset.unavailable_reason().unwrap_or("available"),
+                    asset.display_name
+                );
+            }
         }
         Command::Run { models, images } => {
             let pipeline = load(&models).await?;

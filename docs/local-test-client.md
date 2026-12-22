@@ -21,8 +21,8 @@ first run.
 4. Open http://127.0.0.1:2000 in a browser.
 
 On the first run the worker downloads the five model files (about 485 MB) into
-`./models`, next to where you started it, and checks each one against its pinned
-SHA-256. The status in the page header says "loading models…" until they are ready,
+`./models`, next to where you started it, and checks each one against the SHA-256
+in the [model catalog](../README.md#model-catalog). The status in the page header says "loading models…" until they are ready,
 then "models loaded". Later runs use the local copies and start in a few seconds.
 
 Useful options:
@@ -32,6 +32,7 @@ Useful options:
 | `--port 2001` | Listen on another port (default 2000, or the `PORT` variable). |
 | `--host 0.0.0.0` | Accept connections from other machines. The default, `127.0.0.1`, accepts only this machine. |
 | `--models-dir PATH` | Keep the models somewhere else (default `./models`). |
+| `--catalog PATH_OR_URL` | Use this model catalog instead of the leps.ai one. |
 | `--model-base-url ""` | Never download; fail if a model file is missing. |
 | `--gpu` | Use the GPU: CUDA with the Linux CUDA build, CoreML on macOS. |
 
